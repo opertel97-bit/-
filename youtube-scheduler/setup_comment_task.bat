@@ -1,10 +1,13 @@
 @echo off
-rem Registers 4 daily Windows tasks (08:10, 18:10, 20:10, 21:10) that run run_comment.bat.
+rem Registers ONE Windows task that runs run_comment.bat every hour (at :10), and also right after the PC turns on
+rem if a run was missed. Old fixed-time tasks are removed. Comments are posted once per short, so hourly is safe.
 cd /d "%~dp0"
-schtasks /Create /F /TN "YT shorts comment 1" /SC DAILY /ST 08:10 /TR "\"%~dp0run_comment.bat\""
-schtasks /Create /F /TN "YT shorts comment 2" /SC DAILY /ST 18:10 /TR "\"%~dp0run_comment.bat\""
-schtasks /Create /F /TN "YT shorts comment 4" /SC DAILY /ST 20:10 /TR "\"%~dp0run_comment.bat\""
-schtasks /Create /F /TN "YT shorts comment 3" /SC DAILY /ST 21:10 /TR "\"%~dp0run_comment.bat\""
+schtasks /Delete /F /TN "YT shorts comment 1" >nul 2>&1
+schtasks /Delete /F /TN "YT shorts comment 2" >nul 2>&1
+schtasks /Delete /F /TN "YT shorts comment 3" >nul 2>&1
+schtasks /Delete /F /TN "YT shorts comment 4" >nul 2>&1
+schtasks /Create /F /TN "YT shorts comment" /SC HOURLY /MO 1 /ST 07:10 /TR "\"%~dp0run_comment.bat\""
+powershell -NoProfile -Command "Set-ScheduledTask -TaskName 'YT shorts comment' -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries) | Out-Null"
 echo.
-echo Done. Comments will be posted daily at 08:10, 18:10, 20:10, 21:10 while this PC is on.
+echo Done. Every hour (and right after the PC turns on) newly published shorts get the channel comment.
 echo Log: comment_log.txt
