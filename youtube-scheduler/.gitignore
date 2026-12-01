@@ -22,3 +22,5 @@ longform_comments*.txt
 calendar_plan.txt
 reschedule.txt
 transcripts/
+comment_done.txt
+.login_alert

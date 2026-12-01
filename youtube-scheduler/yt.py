@@ -1449,9 +1449,10 @@ def recent_public_videos(yt, max_results: int = 25) -> dict:
     return get_videos(yt, ids) if ids else {}
 
 
-def run_comments(yt, rows, tz, now, days, texts, execute) -> dict:
+def run_comments(yt, rows, tz, now, days, texts, execute, done_ids: set | None = None) -> dict:
+    """done_ids: 이미 댓글을 단(또는 있는 것을 확인한) 쇼츠. 주면 건너뛰고, 새로 확인한 것을 여기에 더함."""
     stats = {"posted": 0, "failed": 0, "waiting": 0, "done": 0}
-    cands = comment_candidates(rows, tz, now, days)
+    cands = [r for r in comment_candidates(rows, tz, now, days) if done_ids is None or r["video_id"] not in done_ids]
     if not cands:
         print(f"최근 {days}일 안에 공개 시간이 지난 예약 쇼츠가 없습니다.")
         return stats
@@ -1469,6 +1470,8 @@ def run_comments(yt, rows, tz, now, days, texts, execute) -> dict:
         try:
             if channel_commented(yt, r["video_id"], channel_id):
                 stats["done"] += 1
+                if done_ids is not None:
+                    done_ids.add(r["video_id"])
                 continue
         except Exception as e:
             reason, msg = api_error_text(e)
@@ -1488,6 +1491,8 @@ def run_comments(yt, rows, tz, now, days, texts, execute) -> dict:
         try:
             yt.commentThreads().insert(part="snippet", body=body).execute()
             stats["posted"] += 1
+            if done_ids is not None:
+                done_ids.add(r["video_id"])
         except Exception as e:
             reason, msg = api_error_text(e)
             stats["failed"] += 1
@@ -1579,8 +1584,34 @@ def run_longform_comments(yt, path: Path, execute: bool, channel_id: str | None 
     return stats
 
 
+COMMENT_DONE_FILE = "comment_done.txt"  # 댓글 단 쇼츠 ID (5분마다 확인할 때 API 를 쓰지 않으려고 기억)
+LOGIN_ALERT_FILE = ".login_alert"
+LOGIN_ALERT_EVERY = 3 * 3600  # 로그인 만료 알림 창은 3시간에 한 번만
+
+
+def auto_service(cfg, base: Path, auto: bool):
+    """작업 스케줄러 실행 중 로그인이 끊겼으면 종료 코드 3 → 배치 파일이 알림 창을 띄움 (3시간에 한 번)."""
+    try:
+        return get_service(cfg, interactive=not auto, need_comments=True)
+    except UserError as e:
+        marker = base / LOGIN_ALERT_FILE
+        import time as _time
+        if auto and (not marker.exists() or _time.time() - marker.stat().st_mtime > LOGIN_ALERT_EVERY):
+            marker.write_text(str(e), encoding="utf-8")
+            print(f"[{datetime.now(tz_of(cfg)):%Y-%m-%d %H:%M}] 오류: {e}", file=sys.stderr)
+            sys.exit(3)
+        raise
+
+
+def quick_candidates(rows, cache, tz, now, days, max_short, done) -> list[dict]:
+    """API 없이 plan.csv · videos_cache.json 만으로 '공개 시간이 지났는데 아직 댓글 확인 안 한 쇼츠'."""
+    extra = extra_short_rows(rows, cache, {}, tz, now, days, max_short)
+    return [r for r in comment_candidates(rows + extra, tz, now, days) if r["video_id"] not in done]
+
+
 def cmd_comment(cfg, args):
     tz = tz_of(cfg)
+    base = resolve(cfg, "plan_file").parent
     long_file = resolve(cfg, "plan_file").with_name(LONG_COMMENT_FILE)
     if getattr(args, "edit_long", False):
         if not long_file.exists():
@@ -1590,22 +1621,46 @@ def cmd_comment(cfg, args):
         return
     rows = load_plan(resolve(cfg, "plan_file"))
     texts = cfg.get("comment", {}).get("texts") or DEFAULT_COMMENTS
-    yt = get_service(cfg, interactive=not args.auto, need_comments=True)
     now = datetime.now(tz)
-    print(f"[{now:%Y-%m-%d %H:%M}] 공개된 쇼츠 댓글 확인")
+    max_short = int(cfg["shorts_max_seconds"])
     cache_path = resolve(cfg, "plan_file").with_name("videos_cache.json")
-    try:
-        cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
-    except ValueError:
-        cache = {}
+    done_path = base / COMMENT_DONE_FILE
+    done = set(done_path.read_text(encoding="utf-8").split()) if done_path.exists() else set()
+
+    def load_cache():
+        try:
+            return json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
+        except ValueError:
+            return {}
+
+    if getattr(args, "quick", False):
+        # 5분마다: 공개 시간이 막 지난 쇼츠가 있을 때만 유튜브에 접속 (그 외엔 할당량 0)
+        cands = quick_candidates(rows, load_cache(), tz, now, args.days, max_short, done)
+        if not cands:
+            return
+        yt = auto_service(cfg, base, args.auto)
+        print(f"[{now:%Y-%m-%d %H:%M}] 공개된 쇼츠 댓글 확인 (빠른 확인)")
+        run_comments(yt, cands, tz, now, args.days, texts, args.execute, done)
+        if args.execute:
+            done_path.write_text("\n".join(sorted(done)) + "\n", encoding="utf-8")
+        return
+
+    yt = auto_service(cfg, base, args.auto)
+    print(f"[{now:%Y-%m-%d %H:%M}] 공개된 쇼츠 댓글 확인")
+    if getattr(args, "refresh", False):
+        _, videos = all_my_videos(yt, cfg)  # 스튜디오에서 예약한 쇼츠까지 공개 시간을 미리 알아둠
+        cache_path.write_text(json.dumps(videos, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"  예약 정보 새로 받음 ({len(videos)}개)")
     try:
         recent = recent_public_videos(yt)
     except Exception as e:  # 검색이 막혀도 plan.csv · 캐시만으로 계속
         reason, msg = api_error_text(e)
         print(f"  ※ 최근 공개 영상 확인 실패 ({reason or msg}) · 예약 목록 기준으로만 확인합니다")
         recent = {}
-    extra = extra_short_rows(rows, cache, recent, tz, now, args.days, int(cfg["shorts_max_seconds"]))
-    run_comments(yt, rows + extra, tz, now, args.days, texts, args.execute)
+    extra = extra_short_rows(rows, load_cache(), recent, tz, now, args.days, max_short)
+    run_comments(yt, rows + extra, tz, now, args.days, texts, args.execute, done)
+    if args.execute:
+        done_path.write_text("\n".join(sorted(done)) + "\n", encoding="utf-8")
     run_longform_comments(yt, long_file, args.execute)
 
 
@@ -2087,6 +2142,8 @@ def main(argv=None):
     cm.add_argument("--days", type=int, default=3, help="최근 며칠 안에 공개된 쇼츠까지 확인할지 (기본 3)")
     cm.add_argument("--auto", action="store_true", help="작업 스케줄러용: 로그인 창을 띄우지 않음")
     cm.add_argument("--edit-long", action="store_true", help="롱폼 공개 때 달 댓글 적기 (longform_comments.txt 열기)")
+    cm.add_argument("--quick", action="store_true", help="5분마다용: 공개 시간이 막 지난 쇼츠가 있을 때만 유튜브 접속")
+    cm.add_argument("--refresh", action="store_true", help="스튜디오 예약까지 예약 정보를 새로 받음 (하루 1번용)")
 
     e = sub.add_parser("export", help="해시태그 없는 영상 목록을 Claude 에게 줄 형태로 만들기")
     e.add_argument("--all", action="store_true", help="이미 작성된 영상도 포함")

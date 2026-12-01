@@ -686,6 +686,26 @@ class CommentTests(unittest.TestCase):
         self.assertEqual({r["video_id"]: r["publish_at"] for r in extra}, {"S1": "2026-11-05 09:00", "S3": "2026-11-05 10:00"})
         self.assertTrue(all(r["is_short"] == "Y" and r["comment"] == "" for r in extra))
 
+    def test_quick_check_uses_no_api_when_nothing_due(self):
+        rows = [row("A", publish_at="2026-11-05 11:55"), row("B", publish_at="2026-11-05 09:00"), row("C", publish_at="2026-11-05 13:00")]
+        cache = {"S1": {"snippet": {"title": "스튜디오 예약"}, "status": {"privacyStatus": "private", "publishAt": "2026-11-05T02:58:00Z"},
+                        "contentDetails": {"duration": "PT40S"}}}
+        got = yt.quick_candidates(rows, cache, KST, NOW, 3, 180, done={"B"})
+        self.assertEqual({r["video_id"] for r in got}, {"A", "S1"})  # B 는 이미 댓글 · C 는 아직 미래
+        self.assertEqual(yt.quick_candidates(rows, cache, KST, NOW, 3, 180, done={"A", "B", "S1"}), [])
+
+    def test_done_ids_recorded_and_skipped(self):
+        pub = {"status": {"privacyStatus": "public"}}
+        rows = [row("A", publish_at="2026-11-05 08:00"), row("B", publish_at="2026-11-05 09:00"), row("W", publish_at="2026-11-05 11:00")]
+        fake = self.Fake({"A": pub, "B": pub, "W": {"status": {"privacyStatus": "private"}}}, {"B": ["MYCH"]})
+        done = set()
+        with redirect_stdout(io.StringIO()):
+            yt.run_comments(fake, rows, KST, NOW, 3, ["문구"], True, done)
+        self.assertEqual(done, {"A", "B"})  # 단 것 + 이미 있던 것 · 공개 전(W)은 다음에 다시
+        with redirect_stdout(io.StringIO()):
+            yt.run_comments(fake, rows, KST, NOW, 3, ["문구"], True, done)
+        self.assertEqual(len(fake.posted), 1)
+
     def test_scope_check(self):
         self.assertTrue(yt.has_scopes([yt.SCOPE_MANAGE], need_comments=False))
         self.assertFalse(yt.has_scopes([yt.SCOPE_MANAGE], need_comments=True))

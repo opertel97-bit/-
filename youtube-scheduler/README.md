@@ -99,7 +99,7 @@ python yt.py comment
 ```bash
 setup_comment_task.bat
 ```
-윈도우 작업 스케줄러에 등록해서 매시간 10분마다(그리고 PC 를 켜자마자 놓친 실행이 있으면 바로) 자동으로 실행합니다 (그 시간에 PC 가 켜져 있어야 함, 기록은 `comment_log.txt`). 끄려면 `remove_comment_task.bat`.
+윈도우 작업 스케줄러에 등록해서 5분마다(쇼츠 공개 후 약 5분 안에), 매시간 전체 확인, 매일 06:40 예약 정보 새로 받기로 자동으로 실행합니다 (그 시간에 PC 가 켜져 있어야 함, 기록은 `comment_log.txt`). 끄려면 `remove_comment_task.bat`.
 
 - 문구는 기본 3가지를 영상마다 돌아가며 씁니다 (같은 문구 반복은 스팸으로 보일 수 있음). 바꾸려면 `config.yaml` 에 `comment: {texts: ["문구1", "문구2"]}`.
 - 영상마다 다르게 하려면 plan.csv 의 `comment` 열에 문구를 적고, 댓글을 달지 않으려면 `-` 를 적습니다.

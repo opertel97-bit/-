@@ -1,8 +1,4 @@
 @echo off
-rem Removes the tasks created by setup_comment_task.bat (old and new names).
-schtasks /Delete /F /TN "YT shorts comment" 2>nul
-schtasks /Delete /F /TN "YT shorts comment 1" 2>nul
-schtasks /Delete /F /TN "YT shorts comment 2" 2>nul
-schtasks /Delete /F /TN "YT shorts comment 3" 2>nul
-schtasks /Delete /F /TN "YT shorts comment 4" 2>nul
+rem Removes all automatic short-comment tasks (old and new names).
+for %%n in ("YT shorts comment quick" "YT shorts comment" "YT shorts refresh" "YT shorts comment 1" "YT shorts comment 2" "YT shorts comment 3" "YT shorts comment 4") do schtasks /Delete /F /TN %%n >nul 2>&1
 echo Done. Automatic comments are turned off.
